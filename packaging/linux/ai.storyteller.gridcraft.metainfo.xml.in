@@ -38,10 +38,10 @@
     <keyword>xlsx</keyword>
     <keyword>csv</keyword>
   </keywords>
-  <!-- The icon's brick red #B5472B; see assets/app-icon/README.md. -->
+  <!-- The icon's bright emerald #50C878 and deep emerald #064E3B; see assets/app-icon/README.md. -->
   <branding>
-    <color type="primary" scheme_preference="light">#f0c4b8</color>
-    <color type="primary" scheme_preference="dark">#b5472b</color>
+    <color type="primary" scheme_preference="light">#50c878</color>
+    <color type="primary" scheme_preference="dark">#064e3b</color>
   </branding>
   <requires>
     <display_length compare="ge">760</display_length>

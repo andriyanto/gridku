@@ -1,7 +1,7 @@
 # GridKu app icon
 
-GridKu's icon, designed by andriyanto (20 November 2026): an emerald-green G above an open book
-whose pages read "Grid" and "Ku", on a brick-red tile with rounded corners.
+GridKu's icon, designed by andriyanto (20 November 2026; recoloured 22 December 2026): a deep-emerald G
+above an open book whose pages read "Grid" and "Ku", on a bright emerald tile with rounded corners.
 
 The letters on the pages are outlines of DejaVu Sans Condensed Bold glyphs set along the curve of
 each page, so the icon looks the same everywhere without depending on installed fonts (the
@@ -11,8 +11,8 @@ owner's original SVG set them as text with Helvetica/Arial).
 
 | Colour | Hex | Used for |
 |---|---|---|
-| Brick red | `#B5472B` | The tile and the letters on the pages |
-| Emerald | `#50C878` | The G |
+| Bright emerald | `#50C878` | The tile |
+| Deep emerald | `#064E3B` | The G and the letters on the pages |
 | Ghost white | `#F8F8FF` | The pages |
 
 ## Geometry
