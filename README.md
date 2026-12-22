@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/app-icon/hicolor/256x256/apps/ai.storyteller.gridcraft.png" alt="Ikon GridKu: huruf G hijau di atas buku terbuka bertuliskan Grid dan Ku, berlatar merah bata" width="128" height="128">
+  <img src="assets/app-icon/hicolor/256x256/apps/ai.storyteller.gridcraft.png" alt="Ikon GridKu: huruf G emerald tua di atas buku terbuka bertuliskan Grid dan Ku, berlatar emerald hijau terang" width="128" height="128">
 </p>
 
 <h1 align="center">GridKu</h1>

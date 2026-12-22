@@ -35,8 +35,8 @@ pub const UPDATE_APP: gridcraft_update::app::App = gridcraft_update::app::App {
     former_ids: &[],
     former_names: &[],
     icon_png: Some(include_bytes!("../../../assets/app-icon/hicolor/128x128/apps/ai.storyteller.gridcraft.png")),
-    // The icon's brick red.
-    accent: Some([0xb5, 0x47, 0x2b]),
+    // The icon's bright emerald.
+    accent: Some([0x50, 0xc8, 0x78]),
     repo: UPDATE_REPO,
     developer: "andriyanto",
 };
