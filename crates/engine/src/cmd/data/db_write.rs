@@ -17,11 +17,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use gridcraft_core::{CellRef, DateSystem, RangeRef, Value};
-use gridcraft_db::{DbError, DbValue, RowChange, WriteTarget};
+use gridcraft_db::{DbError, DbValue, Limits, RowChange, WriteTarget};
 use gridcraft_model::{DbCell, DbColumn, DbEngine, DbOriginal, DbRowKey, DbSource, Workbook};
 use serde_json::{Value as Json, json};
 
-use super::db::{Conn, db_err, find_table, read, shown, table_by_id, target, unlocked, write_to_db};
+use super::db::{Conn, db_err, find_table, read, shown, table_by_id, target, unlocked, unstoppable, write_to_db};
 use crate::cmd::{bad, bool_param, edit};
 use crate::{EngineError, Result, Session};
 
@@ -540,6 +540,18 @@ pub(super) fn save(s: &mut Session, p: &Json) -> Result<Json> {
                 if at.len() == 1 { "it" } else { "them" },
             ))
         }
+        DbError::CutText(texts) => {
+            let at: Vec<String> = texts
+                .iter()
+                .filter_map(|&(i, c)| Some(CellRef::new(plan.at.get(i)?.0, data.start.col + pos.get(c).copied().flatten()?).a1()))
+                .collect();
+            EngineError::Other(format!(
+                "Nothing was saved: the text in {} is longer in the database than the {} characters a cell holds, and only its start was loaded. \
+Saving would lose the rest. Refresh the table to undo the change there; your other unsaved changes will be replaced too.",
+                some_of(&at, 10),
+                Limits::default().max_text,
+            ))
+        }
         e => db_err(e),
     })?;
     // The rows as the database now keeps them, in the sheet and as the rows loaded.
@@ -561,20 +573,22 @@ pub(super) fn save(s: &mut Session, p: &Json) -> Result<Json> {
     let fresh = DbOriginal(Some(Arc::new(fresh)));
     let saved = plan.changes.len();
     unlocked(s, |s| {
-        edit(s, |cx| {
-            let sh = cx.sheet_mut(si)?;
-            for (c, v) in &cells {
-                if sh.cell(*c).map(|x| &x.value) != Some(v) {
-                    sh.set_value(*c, v.clone());
+        unstoppable(s, |s| {
+            edit(s, |cx| {
+                let sh = cx.sheet_mut(si)?;
+                for (c, v) in &cells {
+                    if sh.cell(*c).map(|x| &x.value) != Some(v) {
+                        sh.set_value(*c, v.clone());
+                    }
                 }
-            }
-            cx.changed.extend(cells.iter().map(|(c, _)| (si, *c)));
-            for o in cx.wb.db_sources.iter_mut().filter(|o| o.table_id == id) {
-                let mut n = (**o).clone();
-                n.original = fresh.clone();
-                *o = Arc::new(n);
-            }
-            Ok(())
+                cx.changed.extend(cells.iter().map(|(c, _)| (si, *c)));
+                for o in cx.wb.db_sources.iter_mut().filter(|o| o.table_id == id) {
+                    let mut n = (**o).clone();
+                    n.original = fresh.clone();
+                    *o = Arc::new(n);
+                }
+                Ok(())
+            })
         })
     })?;
     // What is in the database can't be taken back by Undo.

@@ -12,7 +12,8 @@
 //! Writing ([`sqlite_write`], [`pg_write`]) only ever runs `UPDATE`s of rows found by their
 //! primary key, in one transaction: each row is first read again (and locked) and compared with
 //! the values it had when it was loaded, and if any changed in the database since, or is gone,
-//! nothing is written ([`DbError::Conflict`]).
+//! nothing is written ([`DbError::Conflict`]). Nor is anything written over a text that was cut to
+//! [`Limits::max_text`] when it was read, which would lose the rest of it ([`DbError::CutText`]).
 //!
 //! Each column keeps its declared type, split into a type and a length (`VARCHAR(50)` is
 //! `VARCHAR` and `50`), whether it may be NULL and its place in the primary key; each table read
@@ -74,6 +75,10 @@ pub enum DbError {
     /// indexes among the changes. Nothing was written.
     #[error("{} rows were changed in the database since they were loaded; nothing was saved", .0.len())]
     Conflict(Vec<usize>),
+    /// Writing would replace texts longer than [`Limits::max_text`], of which only the start was
+    /// read: each one's index among the changes and its column. Nothing was written.
+    #[error("{} texts are longer in the database than a cell holds; nothing was saved", .0.len())]
+    CutText(Vec<(usize, usize)>),
 }
 
 /// A table or a view.

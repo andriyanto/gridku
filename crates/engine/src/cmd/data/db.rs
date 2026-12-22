@@ -76,7 +76,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Save to Database",
             ["Data", "Get & Transform Data"],
             None,
-            "{table?: a sheet table's name, else the one at the active cell, password? (PostgreSQL: asked again, never kept), overwrite?: bool} → {table, saved, added, removed}: writes the values changed in a table loaded from a database back to it, in one transaction, each row found by its primary key; nothing is written if a value doesn't fit its column or a row changed in the database since it was loaded. A table loaded before the workbook was opened needs `overwrite` (every value that differs from the database is written). Rows added or taken out of the table are counted, not written. Clears Undo",
+            "{table?: a sheet table's name, else the one at the active cell, password? (PostgreSQL: asked again, never kept), overwrite?: bool} → {table, saved, added, removed}: writes the values changed in a table loaded from a database back to it, in one transaction, each row found by its primary key; nothing is written if a value doesn't fit its column or a row changed in the database since it was loaded, or a text to replace is longer there than a cell holds. A table loaded before the workbook was opened needs `overwrite` (every value that differs from the database is written). Rows added or taken out of the table are counted, not written. Clears Undo",
             has_doc,
             super::db_write::save
         ),
@@ -141,8 +141,10 @@ impl Conn {
         })
     }
 
-    /// The database a loaded table came from; a PostgreSQL one takes `p.password`.
+    /// The database a loaded table came from; a PostgreSQL one takes `p.password`. A macro step
+    /// or a script may not reach it any more than one it names itself ([`Conn::from_params`]).
     pub(super) fn of_source(src: &DbSource, p: &Json, id: &str) -> Result<Conn> {
+        crate::io::check_file_access(&src.location)?;
         Ok(match src.engine {
             DbEngine::Sqlite => Conn::Sqlite(src.location.clone()),
             DbEngine::Postgres => {
@@ -334,6 +336,19 @@ pub(super) fn unlocked<R>(s: &mut Session, f: impl FnOnce(&mut Session) -> Resul
     let r = f(s);
     if let Some(d) = s.docs.iter_mut().find(|d| d.uid == uid) {
         d.db_locks_off = false;
+    }
+    r
+}
+
+/// Runs `f` with Cancel not heard: what follows a save, once the database has the changes. Stopped
+/// there, the command would say it was cancelled and leave the sheet with the rows as loaded
+/// before, though the database has the new ones.
+pub(super) fn unstoppable<R>(s: &mut Session, f: impl FnOnce(&mut Session) -> Result<R>) -> Result<R> {
+    let uid = s.doc()?.uid;
+    let heard = s.doc_mut()?.calc.interrupt.take();
+    let r = f(s);
+    if let Some(d) = s.docs.iter_mut().find(|d| d.uid == uid) {
+        d.calc.interrupt = heard;
     }
     r
 }

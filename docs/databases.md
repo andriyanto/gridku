@@ -1,6 +1,6 @@
 # Databases: Data › DB Connect
 
-> **Last reviewed:** 2026-11-24 · **Last updated:** 2026-11-24 · **Change:** minor (stage 3: changed values are saved back to the database, with the header row and key columns locked and each column validated by its type; earlier: waiting for a server shows what is happening, with Cancel; earlier: stage 2: PostgreSQL; earlier: a progress bar and Cancel while a large table loads; earlier: a loaded table's source is saved in the XLSX file; earlier: created, stage 1, reading SQLite) · **Target:** beyond Excel (Excel reads databases through Get Data and ODBC and never writes back)
+> **Last reviewed:** 2026-11-24 · **Last updated:** 2026-12-22 · **Change:** minor (saving to `char(n)` and `bit(n)` columns, over long texts, from scripts, and in the background; earlier: stage 3: changed values are saved back to the database, with the header row and key columns locked and each column validated by its type; earlier: waiting for a server shows what is happening, with Cancel; earlier: stage 2: PostgreSQL; earlier: a progress bar and Cancel while a large table loads; earlier: a loaded table's source is saved in the XLSX file; earlier: created, stage 1, reading SQLite) · **Target:** beyond Excel (Excel reads databases through Get Data and ODBC and never writes back)
 
 GridKu reads tables from a database into sheets and writes the values changed in them back. This
 page records the design of each stage.
@@ -68,7 +68,8 @@ Every action is a command, so the CLI, the control channel and MCP reach them to
    SQLite is public domain): no system library is needed. It doesn't build for the web
    (wasm32), where the commands say a database can't be read.
 8. **Macros.** A macro step that reads a database needs the person's permission, as reading a
-   file does.
+   file does, and a script can't reach one. That holds for Refresh and Save to Database too, which
+   take the database from the loaded table.
 
 9. **Progress, and Cancel.** Load and Refresh run in the background like other long commands
    (`ui-egui/src/background.rs`): the busy box says **Reading rows…**, then **Writing rows…**,
@@ -146,8 +147,10 @@ Every action is a command, so the CLI, the control channel and MCP reach them to
    BLOB) nothing is written and the message names the cells (`B2: customer is VARCHAR(40): at
    most 40 characters`). Values go to the database as the type takes them: whole numbers as
    integers, dates as `YYYY-MM-DD`, times as `HH:MM:SS`, booleans as 1 and 0; PostgreSQL casts
-   each from text to the column's type, and storing it checks the length and precision (a text
-   too long is refused, never cut).
+   each from text to the column's type without its length (`bpchar` for `char(n)`), and storing it
+   checks the length and precision (a text too long is refused, never cut). A cell holds 32,767
+   characters, so only the start of a longer text is loaded: a change of such a cell is refused,
+   with nothing written, since it would lose the rest. The other columns of its row save.
 19. **One transaction, and nobody's changes lost.** The workbook keeps in memory (never in the
    file) each row as the database had it when it was loaded (`DbSource::original`). Saving
    compares the sheet with it to find the values changed; then, in one transaction, it reads
@@ -163,7 +166,8 @@ Every action is a command, so the CLI, the control channel and MCP reach them to
    editing, saves safely.
 21. **Progress, Cancel, and no Undo.** Save runs in the background like Load: the busy box says
    **Connecting…**, **Checking rows…** and **Saving rows…** with the count and the bar, and Cancel
-   stops it before anything is committed. What is in the database can't be taken back by Undo, so
+   stops it before anything is committed; asked for later, it comes too late, and the save is
+   reported as done. What is in the database can't be taken back by Undo, so
    a save clears Undo and Redo.
 
 ## Not yet
@@ -195,6 +199,7 @@ CREATE VIEW public.aktif AS SELECT nama FROM public.pelanggan WHERE aktif;
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-22 | minor | Save to Database: PostgreSQL `char(n)` and `bit(n)` values and keys are no longer cut to one character; a text longer than a cell holds is never saved over; scripts can't Refresh or Save a loaded table; the save runs in the background with Cancel, which once the database has the changes comes too late |
 | 2026-11-24 | minor | Stage 3: Save to Database writes the values changed in a loaded table back, in one transaction, rows found by their primary key and compared with the rows as loaded; the header row and key columns are locked; each column gets data validation from its type, and saving checks every changed value again; progress and Cancel; Undo cleared |
 | 2026-11-24 | minor | Connect and Table Information run in the background with a spinner, the step in words and Cancel in the pane; Load and Refresh say Connecting… and Counting rows… with a moving bar before the counted phases |
 | 2026-11-24 | minor | Stage 2: PostgreSQL in DB Connect (host, port, database, user, password, SSL); tables and views schema by schema, Table Information, Load and Refresh; read-only sessions over TLS with the system's certificate authorities; the password asked for each time and never kept |

@@ -425,3 +425,89 @@ fn rows_and_columns_inserted_or_deleted_keep_the_rows_found() {
     // A column deleted from inside the table changes its header: refused.
     assert!(s.execute("home.deleteColumns", json!({"range": "C1"})).is_err());
 }
+
+/// Only the first 32,767 characters of a longer text are loaded: saving an edit of them replaced
+/// the whole text in the database.
+#[test]
+fn a_text_cut_when_loaded_is_never_saved_over() {
+    let db = Db::new(
+        "cuttext",
+        "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT, tag TEXT); INSERT INTO notes VALUES (1, printf('%.*c', 50000, 'x'), 'a'), (2, 'short', 'b');",
+    );
+    let read = || -> (i64, String, String) {
+        let c = rusqlite::Connection::open(&db.0).unwrap();
+        c.query_row("SELECT length(body), tag, (SELECT body FROM notes WHERE id = 2) FROM notes WHERE id = 1", [], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .unwrap()
+    };
+    let mut s = Session::new();
+    s.new_workbook();
+    assert_eq!(run(&mut s, "data.dbLoad", json!({"path": db.path(), "table": "notes"}))["cutTexts"], 1);
+    // Another column of that row, and another row's text, save as ever.
+    run(&mut s, "cell.set", json!({"cell": "C2", "input": "new"}));
+    run(&mut s, "cell.set", json!({"cell": "B3", "input": "changed"}));
+    assert_eq!(run(&mut s, "data.dbSave", json!({}))["saved"], 2);
+    assert_eq!(read(), (50_000, "new".into(), "changed".into()));
+    // An edit of the cut text, or emptying it, saves nothing at all and names the cell.
+    for (id, params) in [("cell.set", json!({"cell": "B2", "input": "replaced"})), ("edit.clearContents", json!({"range": "B2"}))] {
+        run(&mut s, id, params);
+        run(&mut s, "cell.set", json!({"cell": "C2", "input": "newer"}));
+        let e = s.execute("data.dbSave", json!({})).unwrap_err().to_string();
+        assert!(e.contains("B2") && e.contains("32767"), "{e}");
+        assert_eq!(read(), (50_000, "new".into(), "changed".into()));
+    }
+    // After a refresh the table can be saved again.
+    run(&mut s, "data.dbRefresh", json!({}));
+    run(&mut s, "cell.set", json!({"cell": "C2", "input": "newer"}));
+    assert_eq!(run(&mut s, "data.dbSave", json!({}))["saved"], 1);
+    assert_eq!(read(), (50_000, "newer".into(), "changed".into()));
+}
+
+/// Refresh and Save reach the database the table came from, which a script (and a macro step
+/// without the permission) may not, as it may not name one itself.
+#[test]
+fn scripts_cannot_reach_a_loaded_tables_database() {
+    let db = Db::new("sandbox", SHOP);
+    let mut s = Session::new();
+    s.new_workbook();
+    run(&mut s, "data.dbLoad", json!({"path": db.path(), "table": "orders"}));
+    run(&mut s, "cell.set", json!({"cell": "B2", "input": "Ani"}));
+    {
+        let _sandbox = gridcraft_engine::io::ScriptSandbox::enter();
+        for id in ["data.dbSave", "data.dbRefresh"] {
+            let e = s.execute(id, json!({})).unwrap_err().to_string();
+            assert!(e.contains("scripts"), "{id}: {e}");
+        }
+    }
+    assert_eq!(db_orders(&db)[0].0, "Ana");
+    assert_eq!(cell(&s, "orders", "B2"), Value::text("Ani"));
+    assert_eq!(run(&mut s, "data.dbSave", json!({}))["saved"], 1);
+}
+
+/// Cancel asked for once the database has the changes comes too late: the save is done and says
+/// so, and the sheet's rows as loaded are the new ones.
+#[test]
+fn cancel_after_the_database_has_the_changes_is_not_a_cancelled_save() {
+    let (db, mut s) = loaded("latecancel");
+    // Formulas that read the changed cell, so that the sheet takes a while after the save.
+    let count = 40_000;
+    let formulas: Vec<Json> = (1..=count).map(|r| json!([if r == 1 { "=LEN(B2)".to_string() } else { format!("=M{}+LEN($B$2)", r - 1) }])).collect();
+    run(&mut s, "range.setValues", json!({"range": format!("M1:M{count}"), "values": formulas}));
+    run(&mut s, "cell.set", json!({"cell": "B2", "input": "Ani"}));
+    let (stop, path) = (s.interrupt(), db.0.clone());
+    let watcher = std::thread::spawn(move || {
+        let c = rusqlite::Connection::open(&path).unwrap();
+        for _ in 0..1_000_000 {
+            if c.query_row("SELECT customer FROM orders WHERE id = 1", [], |r| r.get::<_, String>(0)).is_ok_and(|n| n == "Ani") {
+                stop.request();
+                return true;
+            }
+        }
+        false
+    });
+    let r = s.execute("data.dbSave", json!({}));
+    assert!(watcher.join().unwrap(), "the database got the change");
+    assert_eq!(r.unwrap()["saved"], 1);
+    assert_eq!(run(&mut s, "data.dbSave", json!({}))["saved"], 0, "the rows saved are the rows as loaded");
+}

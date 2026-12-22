@@ -164,7 +164,8 @@ fn worker() -> Option<Sender<Job>> {
 }
 
 /// Whether command `id` changes a workbook, so that it may take long: the commands Undo takes
-/// back, Undo and Redo themselves, and a recalculation asked for. Everything else (queries,
+/// back, Undo and Redo themselves, a recalculation asked for, and saving to a database (which Undo
+/// doesn't take back, and which waits for the server). Everything else (queries,
 /// selection and view commands, the interface's own) is quick and runs where it is asked for.
 fn changes_a_workbook(id: &str) -> bool {
     // These reach outside the session (files, windows, the debugger's run, scripts' own steps).
@@ -172,7 +173,7 @@ fn changes_a_workbook(id: &str) -> bool {
     if HERE.iter().any(|prefix| id.starts_with(prefix)) {
         return false;
     }
-    matches!(id, "edit.undo" | "edit.redo" | "formulas.calculateNow" | "formulas.calculateSheet")
+    matches!(id, "edit.undo" | "edit.redo" | "formulas.calculateNow" | "formulas.calculateSheet" | "data.dbSave")
         || find_command(id).is_some_and(|spec| spec.undoable)
 }
 
