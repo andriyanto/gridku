@@ -149,12 +149,14 @@ fn save_to_database_runs_in_the_background() {
     h.state_mut().run("selection.set", serde_json::json!({"range": "B2"})).unwrap();
     h.state_mut().grid.pane = Some("dbConnect".into());
     h.run_steps(2);
+    // The formula bar has a Cancel button of its own.
+    let cancels = h.query_all_by_label("Cancel").count();
     let hold = Arc::new(AtomicBool::new(true));
     h.state_mut().background = Some(Config { wait: Duration::ZERO, hold: Some(Arc::clone(&hold)) });
     h.get_by_label("Save to Database").click();
     h.run_steps(2);
     assert!(h.state().is_busy(), "the window goes on while the save runs");
-    assert!(h.query_by_label("Cancel").is_some());
+    assert_eq!(h.query_all_by_label("Cancel").count(), cancels + 1, "the busy box offers Cancel");
     assert_eq!(customer(&db), "Ana");
     hold.store(false, Ordering::Relaxed);
     for _ in 0..5000 {
