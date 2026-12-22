@@ -188,6 +188,8 @@ pub(crate) fn write(
     let mut cut_texts = 0usize;
     // Read each row again: it must be there, with the values it had.
     let mut conflicts = Vec::new();
+    // Texts to replace that are longer in the database than what was read of them.
+    let mut cut = Vec::new();
     {
         let mut st = tx.prepare(&select).map_err(|e| cancelled(db_err(e, Some(&limits)), &stop))?;
         for (i, ch) in changes.iter().enumerate() {
@@ -204,8 +206,12 @@ pub(crate) fn write(
                 Some(row) => {
                     let mut same = true;
                     for (c, old, _) in &ch.set {
+                        let cut_before = cut_texts;
                         let now = value(row.get_ref(*c).map_err(|e| db_err(e, Some(&limits)))?, limits.max_text, &mut cut_texts);
                         same &= now == *old;
+                        if cut_texts > cut_before {
+                            cut.push((i, *c));
+                        }
                     }
                     same
                 }
@@ -217,6 +223,9 @@ pub(crate) fn write(
     }
     if !conflicts.is_empty() {
         return Err(DbError::Conflict(conflicts));
+    }
+    if !cut.is_empty() {
+        return Err(DbError::CutText(cut));
     }
     progress(Step::Checked { done: total, total });
     let mut out = Vec::with_capacity(total);

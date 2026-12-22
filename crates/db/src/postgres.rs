@@ -317,10 +317,13 @@ pub(crate) fn write(
         return Err(DbError::Database("there is no primary key to find the rows by".into()));
     }
     // Each column's type without its modifier: a value is cast to it, and storing it in the
-    // column then checks the length and precision (and fails rather than cutting a text).
+    // column then checks the length and precision (and fails rather than cutting a text). The
+    // modifier asked for is -1, not NULL: with NULL a `char(n)` is named `character` and a
+    // `bit(n)` `bit`, which in a cast mean a length of 1 and cut the value to it; with -1 they are
+    // `bpchar` and `"bit"`, of any length.
     let typed = client
         .query(
-            "SELECT attname::text, format_type(atttypid, NULL) FROM pg_attribute \
+            "SELECT attname::text, format_type(atttypid, -1) FROM pg_attribute \
              WHERE attrelid = (quote_ident($1) || '.' || quote_ident($2))::regclass AND attnum > 0 AND NOT attisdropped",
             &[&schema, &table],
         )
@@ -355,6 +358,8 @@ pub(crate) fn write(
     let total = changes.len();
     let mut cut_texts = 0usize;
     let mut conflicts = Vec::new();
+    // Texts to replace that are longer in the database than what was read of them.
+    let mut cut = Vec::new();
     for (i, ch) in changes.iter().enumerate() {
         if i.is_multiple_of(WRITE_REPORT_EVERY) {
             if stopped(&stop) {
@@ -373,7 +378,11 @@ pub(crate) fn write(
                 for (c, old, _) in &ch.set {
                     let col = cols.get(*c).ok_or_else(|| DbError::Database("a column to set is not among the columns".into()))?;
                     let text: Option<String> = row.try_get(*c).map_err(|e| db_err(e, Some(&limits)))?;
+                    let cut_before = cut_texts;
                     same &= value(col, text, limits.max_text, &mut cut_texts) == *old;
+                    if cut_texts > cut_before {
+                        cut.push((i, *c));
+                    }
                 }
                 same
             }
@@ -384,6 +393,9 @@ pub(crate) fn write(
     }
     if !conflicts.is_empty() {
         return Err(DbError::Conflict(conflicts));
+    }
+    if !cut.is_empty() {
+        return Err(DbError::CutText(cut));
     }
     progress(Step::Checked { done: total, total });
     let mut out = Vec::with_capacity(total);
@@ -599,6 +611,36 @@ mod server_tests {
         assert!(run(&bad(DbValue::Null)).is_err());
         let now = read(&cfg, &schema, "t", Limits::default(), None, &mut |_| {}).unwrap();
         assert_eq!(now.rows.iter().find(|r| r[0] == DbValue::Integer(2)).map(|r| r[1].clone()), Some(DbValue::Text("Budi".into())));
+        admin.batch_execute(&format!("DROP SCHEMA {schema} CASCADE")).unwrap();
+    }
+
+    /// `char(n)` and `bit(n)` were cast to `character` and `bit`, a length of 1: `XYZ` was saved
+    /// as `X`, and a `char(n)` key found no row.
+    #[test]
+    fn fixed_length_columns_and_keys_keep_every_character() {
+        let Some(cfg) = server() else { return };
+        let schema = format!("uji_char_{}", std::process::id());
+        let mut admin = connect_as(&cfg, Duration::from_secs(10), true).unwrap();
+        admin
+            .batch_execute(&format!(
+                "CREATE SCHEMA {schema}; CREATE TABLE {schema}.t (kode char(5) PRIMARY KEY, status char(3), bendera bit(4), isi text); \
+                 INSERT INTO {schema}.t VALUES ('A0001', 'ABC', '1010', 'x'), ('A', 'DEF', '1111', repeat('y', 40000));"
+            ))
+            .unwrap();
+        let cols: Vec<String> = ["kode", "status", "bendera", "isi"].map(String::from).to_vec();
+        let target = WriteTarget { schema: Some(&schema), table: "t", columns: &cols, key: &[0] };
+        let text = |t: &str| DbValue::Text(t.into());
+        let run = |changes: &[RowChange]| write(&cfg, target, changes, Limits::default(), None, &mut |_| {});
+        let back = run(&[RowChange { key: vec![text("A0001")], set: vec![(1, text("ABC"), text("XYZ")), (2, text("1010"), text("0110"))] }]).unwrap();
+        assert_eq!(back, [vec![text("A0001"), text("XYZ"), text("0110"), text("x")]]);
+        let e = run(&[RowChange { key: vec![text("A0001")], set: vec![(1, text("XYZ"), text("WXYZ"))] }]).unwrap_err().to_string();
+        assert!(e.contains("too long"), "{e}");
+        // The other row, whose key is the first character of that one's, is as it was; and its
+        // text, longer than what was read of it, isn't replaced.
+        let cut = [RowChange { key: vec![text("A")], set: vec![(1, text("DEF"), text("GHI")), (3, text(&"y".repeat(32_767)), text("z"))] }];
+        assert!(matches!(run(&cut), Err(DbError::CutText(at)) if at == [(0, 3)]));
+        let now = read(&cfg, &schema, "t", Limits::default(), None, &mut |_| {}).unwrap();
+        assert_eq!(now.rows.iter().find(|r| r[0] == text("A")).map(|r| r[1].clone()), Some(text("DEF")));
         admin.batch_execute(&format!("DROP SCHEMA {schema} CASCADE")).unwrap();
     }
 }
